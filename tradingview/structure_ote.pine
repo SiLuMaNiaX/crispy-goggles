@@ -1,0 +1,654 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// Structure Bias & OTE Setup
+// An original implementation of common market-structure / OTE concepts:
+//   1. Market structure: swings, BOS, CHoCH, protected level, trend on this and a higher timeframe.
+//   2. OTE setup: the 62–79% pullback zone of the current leg, a limit entry, stop beyond the
+//      protected level, target, R:R, confluence grade and position size for your risk.
+// Education only. Not financial advice.
+
+//@version=6
+indicator("Structure Bias & OTE Setup", shorttitle = "Structure+OTE", overlay = true, max_bars_back = 1000, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 100)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Inputs
+// ─────────────────────────────────────────────────────────────────────────────
+const string G_S = "Market structure"
+swingLen   = input.int(5, "Swing length (bars each side)", minval = 2, maxval = 30, group = G_S, tooltip = "A swing high/low needs this many lower highs / higher lows on each side. Swings are confirmed this many bars late.")
+breakBy    = input.string("Close", "Break confirmed by", options = ["Close", "Wick"], group = G_S)
+htfChoice  = input.string("Auto", "Higher timeframe", options = ["Auto", "Manual"], group = G_S, inline = "htf", tooltip = "Auto: 1m→15m, 5m/15m→1H, 1H→4H, 4H→1D, 1D→1W, 1W→1M")
+htfManual  = input.timeframe("D", "", group = G_S, inline = "htf")
+showSwings = input.bool(true, "Swing points", group = G_S)
+showBreaks = input.bool(true, "BOS / CHoCH", group = G_S)
+showWeak   = input.bool(true, "Weak CHoCH (internal swing broken against the trend)", group = G_S)
+maxBreaks  = input.int(8, "Breaks kept on chart", minval = 1, maxval = 50, group = G_S)
+
+const string G_O = "OTE setup"
+oteLo      = input.float(0.62, "OTE zone from", step = 0.01, minval = 0, maxval = 1, group = G_O, inline = "ote")
+oteHi      = input.float(0.79, "to", step = 0.01, minval = 0, maxval = 1, group = G_O, inline = "ote")
+entryFib   = input.float(0.705, "Limit entry at retracement", step = 0.005, minval = 0, maxval = 1, group = G_O)
+stopBuf    = input.float(0.1, "Stop buffer beyond protected level (× ATR 14)", step = 0.05, minval = 0, group = G_O)
+targetMode = input.string("Leg extreme", "Target", options = ["Leg extreme", "Extension -0.27", "Extension -0.62"], group = G_O)
+minRR      = input.float(1.5, "Minimum R:R", step = 0.1, minval = 0, group = G_O)
+needHtf    = input.bool(true, "Only set limits with the higher-timeframe trend", group = G_O)
+fvgMin     = input.float(0.1, "Minimum FVG size (× ATR 14)", step = 0.05, minval = 0, group = G_O)
+projBars   = input.int(25, "Projection length (bars)", minval = 5, maxval = 200, group = G_O)
+
+const string G_R = "Risk & position size"
+balance    = input.float(10000, "Account balance", minval = 0, group = G_R)
+acctCcy    = input.string("USD", "Account currency", group = G_R)
+riskMode   = input.string("% of balance", "Risk per trade", options = ["% of balance", "Fixed amount"], group = G_R, inline = "r")
+riskVal    = input.float(1.0, "", step = 0.1, minval = 0, group = G_R, inline = "r")
+unitsIn    = input.float(0, "Units per 1.00 lot (0 = auto)", minval = 0, group = G_R, tooltip = "Auto: 100,000 for forex, 100 for gold (XAU), 5,000 for silver (XAG), 1 for everything else. Check your broker's contract specification.")
+
+const string G_V = "Display"
+showTrend  = input.bool(true, "Direction table", group = G_V, inline = "tt")
+trendPos   = input.string("Top left", "", options = ["Top left", "Top right", "Bottom left", "Bottom right"], group = G_V, inline = "tt")
+showSetup  = input.bool(true, "Setup table", group = G_V, inline = "st")
+setupPos   = input.string("Bottom left", "", options = ["Top left", "Top right", "Bottom left", "Bottom right"], group = G_V, inline = "st")
+txtSizeIn  = input.string("Small", "Table text", options = ["Tiny", "Small", "Normal"], group = G_V)
+bullCol    = input.color(#089981, "Bullish", group = G_V, inline = "c")
+bearCol    = input.color(#F23645, "Bearish", group = G_V, inline = "c")
+warnCol    = input.color(#FF9800, "Waiting", group = G_V, inline = "c")
+neutCol    = input.color(#787B86, "Neutral", group = G_V, inline = "c")
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+f_pos(string p) =>
+    switch p
+        "Top left"    => position.top_left
+        "Top right"   => position.top_right
+        "Bottom left" => position.bottom_left
+        => position.bottom_right
+
+f_autoHtf() =>
+    int s = timeframe.in_seconds()
+    s <= 60 ? "15" : s <= 900 ? "60" : s <= 3600 ? "240" : s <= 14400 ? "D" : s <= 86400 ? "W" : "M"
+
+f_tfName(string tf) =>
+    int s = timeframe.in_seconds(tf)
+    s >= 2592000 ? str.tostring(s / 2592000) + "M" : s >= 604800 ? str.tostring(s / 604800) + "W" : s >= 86400 ? str.tostring(s / 86400) + "D" : s >= 3600 ? str.tostring(s / 3600) + "H" : str.tostring(s / 60) + "m"
+
+f_px(float v) =>
+    na(v) ? "–" : str.tostring(v, format.mintick)
+
+// Highest high or lowest low from `fromBar` up to the current bar, and the bar it printed on.
+f_extremeSince(int fromBar, bool wantHigh) =>
+    int n = na(fromBar) ? 0 : math.min(math.max(bar_index - fromBar, 0), 999)
+    float v = wantHigh ? high : low
+    int vb = bar_index
+    for i = 0 to n
+        float x = wantHigh ? high[i] : low[i]
+        if (wantHigh and x > v) or (not wantHigh and x < v)
+            v := x
+            vb := bar_index - i
+    [v, vb]
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Market-structure engine (runs on the chart and, through request.security, on the higher TF)
+//   trend    : 1 up, -1 down, 0 not yet known
+//   prot     : protected level (the swing that must hold for the trend to stay valid)
+//   ext      : extreme of the current leg (highest high in an uptrend, lowest low in a downtrend)
+//   ev       : 1/-1 BOS, 2/-2 CHoCH, 3/-3 weak CHoCH, 0 none (sign = direction of the break)
+// ─────────────────────────────────────────────────────────────────────────────
+f_structure(int len, bool byClose) =>
+    var float sh      = na
+    var int   shBar   = na
+    var bool  shDone  = true
+    var float sl      = na
+    var int   slBar   = na
+    var bool  slDone  = true
+    var int   trend   = 0
+    var float prot    = na
+    var int   protBar = na
+    var float ext     = na
+    var int   extBar  = na
+
+    float ph = ta.pivothigh(high, len, len)
+    float pl = ta.pivotlow(low, len, len)
+    bool newSH = not na(ph)
+    bool newSL = not na(pl)
+    if newSH
+        sh     := ph
+        shBar  := bar_index - len
+        shDone := false
+    if newSL
+        sl     := pl
+        slBar  := bar_index - len
+        slDone := false
+
+    // the leg keeps extending while price makes new extremes
+    if trend == 1 and high > ext
+        ext    := high
+        extBar := bar_index
+    if trend == -1 and low < ext
+        ext    := low
+        extBar := bar_index
+
+    float upSrc = byClose ? close : high
+    float dnSrc = byClose ? close : low
+    int   ev     = 0
+    float evLvl  = na
+    int   evFrom = na
+
+    // upside breaks
+    if trend == -1 and upSrc > prot
+        ev      := 2
+        evLvl   := prot
+        evFrom  := protBar
+        trend   := 1
+        prot    := ext
+        protBar := extBar
+        ext     := high
+        extBar  := bar_index
+        if upSrc > sh
+            shDone := true
+    else if not shDone and upSrc > sh
+        shDone := true
+        evLvl  := sh
+        evFrom := shBar
+        if trend == -1
+            ev := 3
+        else
+            ev := 1
+            [v, vb] = f_extremeSince(shBar, false)
+            trend   := 1
+            prot    := v
+            protBar := vb
+            ext     := high
+            extBar  := bar_index
+
+    // downside breaks
+    if ev == 0
+        if trend == 1 and dnSrc < prot
+            ev      := -2
+            evLvl   := prot
+            evFrom  := protBar
+            trend   := -1
+            prot    := ext
+            protBar := extBar
+            ext     := low
+            extBar  := bar_index
+            if dnSrc < sl
+                slDone := true
+        else if not slDone and dnSrc < sl
+            slDone := true
+            evLvl  := sl
+            evFrom := slBar
+            if trend == 1
+                ev := -3
+            else
+                ev := -1
+                [v, vb] = f_extremeSince(slBar, true)
+                trend   := -1
+                prot    := v
+                protBar := vb
+                ext     := low
+                extBar  := bar_index
+
+    [trend, prot, protBar, ext, extBar, ev, evLvl, evFrom, sh, shBar, sl, slBar, newSH, newSL]
+
+// Higher-timeframe values from the last closed HTF bar (no repainting).
+f_htf(int len, bool byClose) =>
+    [t, p, pb, e, eb, ev, el, ef, a1, a2, a3, a4, a5, a6] = f_structure(len, byClose)
+    [t[1], p[1], e[1]]
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Structure on the chart and the higher timeframe
+// ─────────────────────────────────────────────────────────────────────────────
+bool byClose = breakBy == "Close"
+[trend, prot, protBar, ext, extBar, ev, evLvl, evFrom, sh, shBar, sl, slBar, newSH, newSL] = f_structure(swingLen, byClose)
+
+string htf      = htfChoice == "Auto" ? f_autoHtf() : htfManual
+bool   htfValid = timeframe.in_seconds(htf) > timeframe.in_seconds()
+[hTrend, hProt, hExt] = request.security(syminfo.tickerid, htf, f_htf(swingLen, byClose), lookahead = barmerge.lookahead_on)
+
+// previous day (or week, on daily charts and up) high / low, used as a key-level confluence
+string keyTf   = timeframe.in_seconds() >= 86400 ? "W" : "D"
+string keyName = keyTf == "W" ? "PW" : "PD"
+[kHi, kLo] = request.security(syminfo.tickerid, keyTf, [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+float atr = ta.atr(14)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Liquidity ($$): small internal swings that price has not traded through yet
+// ─────────────────────────────────────────────────────────────────────────────
+float iph = ta.pivothigh(high, 2, 2)
+float ipl = ta.pivotlow(low, 2, 2)
+var liqHP = array.new<float>()
+var liqHB = array.new<int>()
+var liqLP = array.new<float>()
+var liqLB = array.new<int>()
+
+if array.size(liqHP) > 0
+    for i = array.size(liqHP) - 1 to 0
+        if high > array.get(liqHP, i)
+            array.remove(liqHP, i)
+            array.remove(liqHB, i)
+if array.size(liqLP) > 0
+    for i = array.size(liqLP) - 1 to 0
+        if low < array.get(liqLP, i)
+            array.remove(liqLP, i)
+            array.remove(liqLB, i)
+if not na(iph)
+    array.push(liqHP, iph)
+    array.push(liqHB, bar_index - 2)
+    if array.size(liqHP) > 60
+        array.shift(liqHP)
+        array.shift(liqHB)
+if not na(ipl)
+    array.push(liqLP, ipl)
+    array.push(liqLB, bar_index - 2)
+    if array.size(liqLP) > 60
+        array.shift(liqLP)
+        array.shift(liqLB)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fair value gaps that have not been filled yet
+// ─────────────────────────────────────────────────────────────────────────────
+var fvgTop = array.new<float>()
+var fvgBot = array.new<float>()
+var fvgBar = array.new<int>()
+var fvgDir = array.new<int>()
+
+if array.size(fvgTop) > 0
+    for i = array.size(fvgTop) - 1 to 0
+        int d = array.get(fvgDir, i)
+        bool filled = d == -1 ? high >= array.get(fvgTop, i) : low <= array.get(fvgBot, i)
+        if filled
+            array.remove(fvgTop, i)
+            array.remove(fvgBot, i)
+            array.remove(fvgBar, i)
+            array.remove(fvgDir, i)
+
+bool bearGap = high < low[2] and (low[2] - high) >= fvgMin * atr
+bool bullGap = low > high[2] and (low - high[2]) >= fvgMin * atr
+if bearGap
+    array.push(fvgTop, low[2])
+    array.push(fvgBot, high)
+    array.push(fvgBar, bar_index - 1)
+    array.push(fvgDir, -1)
+if bullGap
+    array.push(fvgTop, low)
+    array.push(fvgBot, high[2])
+    array.push(fvgBar, bar_index - 1)
+    array.push(fvgDir, 1)
+if array.size(fvgTop) > 60
+    array.shift(fvgTop)
+    array.shift(fvgBot)
+    array.shift(fvgBar)
+    array.shift(fvgDir)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OTE setup state machine
+//   0 none · 1 limit set · 2 filled · 3 target hit · 4 stopped · 5 watch only
+// ─────────────────────────────────────────────────────────────────────────────
+var int    sDir    = 0
+var int    sState  = 0
+var string sNote   = ""
+var float  sEntry  = na
+var float  sStop   = na
+var float  sTarget = na
+var float  sZ1     = na
+var float  sZ2     = na
+var float  sLegA   = na
+var float  sLegB   = na
+var int    sLegBar = na
+var int    sExtBar = na
+var int    fillBar = na
+var bool   zoneHit = false
+
+bool justFilled = false
+bool justWon    = false
+bool justLost   = false
+bool justFlip   = false
+
+// 1) did price reach the zone, the limit, the stop or the target set on the last bar?
+float zLoPrev = math.min(sZ1, sZ2)
+float zHiPrev = math.max(sZ1, sZ2)
+bool touchZone = sState == 1 and not zoneHit and (sDir == -1 ? high >= zLoPrev : low <= zHiPrev)
+if touchZone
+    zoneHit := true
+if sState == 1
+    if (sDir == -1 and high >= sEntry) or (sDir == 1 and low <= sEntry)
+        sState     := 2
+        fillBar    := bar_index
+        justFilled := true
+if sState == 2
+    bool stopHit = sDir == -1 ? high >= sStop : low <= sStop
+    bool tgtHit  = bar_index > fillBar and (sDir == -1 ? low <= sTarget : high >= sTarget)
+    if stopHit
+        sState   := 4
+        justLost := true
+    else if tgtHit
+        sState  := 3
+        justWon := true
+
+// 2) a new BOS or CHoCH starts a fresh leg
+bool majorEv = ev == 1 or ev == -1 or ev == 2 or ev == -2
+if majorEv
+    if sState == 2 and trend != sDir
+        justFlip := true
+        sState   := 0
+    if sState != 2
+        sState  := 1
+        sDir    := trend
+        zoneHit := false
+
+// 3) while waiting, the plan follows the leg (entry moves with each new extreme)
+if (sState == 1 or sState == 5) and trend == sDir and trend != 0
+    float rng = math.abs(prot - ext)
+    float k   = targetMode == "Extension -0.27" ? 0.27 : targetMode == "Extension -0.62" ? 0.62 : 0.0
+    sLegA   := prot
+    sLegB   := ext
+    sLegBar := protBar
+    sExtBar := extBar
+    sEntry  := ext - sDir * rng * entryFib
+    sZ1     := ext - sDir * rng * oteLo
+    sZ2     := ext - sDir * rng * oteHi
+    sStop   := prot - sDir * stopBuf * atr
+    sTarget := ext + sDir * k * rng
+    float rrNow = math.abs(sTarget - sEntry) / math.max(math.abs(sEntry - sStop), syminfo.mintick)
+    bool  htfOk = not needHtf or not htfValid or hTrend == 0 or hTrend == sDir
+    sState := htfOk and rrNow >= minRR ? 1 : 5
+    sNote  := not htfOk ? "against the higher timeframe" : rrNow < minRR ? "R:R below minimum" : ""
+
+float zLo = math.min(sZ1, sZ2)
+float zHi = math.max(sZ1, sZ2)
+float rr  = sState > 0 ? math.abs(sTarget - sEntry) / math.max(math.abs(sEntry - sStop), syminfo.mintick) : na
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Position size
+// ─────────────────────────────────────────────────────────────────────────────
+float units    = unitsIn > 0 ? unitsIn : syminfo.type == "forex" ? 100000.0 : str.contains(syminfo.ticker, "XAU") ? 100.0 : str.contains(syminfo.ticker, "XAG") ? 5000.0 : 1.0
+float fx       = request.currency_rate(syminfo.currency, acctCcy, ignore_invalid_currency = true)
+float perLot   = units * syminfo.pointvalue * fx            // account currency per 1.0 price move, per lot
+float riskAmt  = riskMode == "% of balance" ? balance * riskVal / 100 : riskVal
+float stopDist = math.abs(sEntry - sStop)
+float lots     = perLot > 0 and stopDist > 0 ? math.floor(riskAmt / (stopDist * perLot) * 100) / 100 : na
+float realRisk = lots * stopDist * perLot
+float reward   = lots * math.abs(sTarget - sEntry) * perLot
+bool  isFx     = syminfo.type == "forex"
+float pip      = syminfo.mintick * 10
+string stopTxt = isFx ? str.tostring(math.round(stopDist / pip, 1)) + " pips" : f_px(stopDist)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Confluence inside the OTE zone
+// ─────────────────────────────────────────────────────────────────────────────
+f_confluence(int dir, float lo, float hi, int fromBar, float rng) =>
+    // FVG left by the impulse leg
+    bool  hasFvg = false
+    float fTop = na
+    float fBot = na
+    int   fBar = na
+    int nF = array.size(fvgTop)
+    if nF > 0 and not na(lo)
+        for i = nF - 1 to 0
+            if array.get(fvgDir, i) == dir and array.get(fvgBar, i) >= fromBar
+                float t = array.get(fvgTop, i)
+                float b = array.get(fvgBot, i)
+                if t >= lo and b <= hi
+                    hasFvg := true
+                    fTop := t
+                    fBot := b
+                    fBar := array.get(fvgBar, i)
+                    break
+    // resting liquidity inside, or just before, the zone
+    bool  hasLiq = false
+    float lP = na
+    int   lB = na
+    if dir == -1 and not na(lo)
+        int nH = array.size(liqHP)
+        if nH > 0
+            for i = nH - 1 to 0
+                float p = array.get(liqHP, i)
+                if array.get(liqHB, i) > fromBar and p >= lo - 0.15 * rng and p <= hi
+                    hasLiq := true
+                    lP := p
+                    lB := array.get(liqHB, i)
+                    break
+    if dir == 1 and not na(lo)
+        int nL = array.size(liqLP)
+        if nL > 0
+            for i = nL - 1 to 0
+                float p = array.get(liqLP, i)
+                if array.get(liqLB, i) > fromBar and p <= hi + 0.15 * rng and p >= lo
+                    hasLiq := true
+                    lP := p
+                    lB := array.get(liqLB, i)
+                    break
+    // order block: last opposite candle at or just before the protected swing
+    bool  hasOb = false
+    float oTop = na
+    float oBot = na
+    int   oBar = na
+    int k0 = na(fromBar) ? -1 : bar_index - fromBar
+    if k0 >= 0 and k0 < 980 and not na(lo)
+        for j = k0 to k0 + 10
+            bool opp = dir == -1 ? close[j] > open[j] : close[j] < open[j]
+            if opp
+                oTop := high[j]
+                oBot := low[j]
+                oBar := bar_index - j
+                break
+        hasOb := not na(oTop) and oTop >= lo and oBot <= hi
+    // previous day / week high or low
+    bool hasKH = kHi >= lo and kHi <= hi
+    bool hasKL = kLo >= lo and kLo <= hi
+    [hasFvg, fTop, fBot, fBar, hasLiq, lP, lB, hasOb, oTop, oBot, oBar, hasKH, hasKL]
+
+[hasFvg, fTop, fBot, fBar, hasLiq, lP, lB, hasOb, oTop, oBot, oBar, hasKH, hasKL] = f_confluence(sDir, zLo, zHi, sLegBar, math.abs(sLegA - sLegB))
+
+int nConf = (hasLiq ? 1 : 0) + (hasFvg ? 1 : 0) + (hasOb ? 1 : 0) + (hasKH or hasKL ? 1 : 0)
+string confTxt = "OTE" + (hasLiq ? " + $$" : "") + (hasFvg ? " + FVG" : "") + (hasOb ? " + OB" : "") + (hasKH ? " + " + keyName + "H" : "") + (hasKL ? " + " + keyName + "L" : "")
+string grade   = nConf >= 3 ? "A" : nConf == 2 ? "B" : nConf == 1 ? "C" : "D"
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Swings and breaks drawn through history
+// ─────────────────────────────────────────────────────────────────────────────
+if showSwings and newSH
+    label.new(shBar, sh, "", yloc = yloc.abovebar, style = label.style_triangledown, color = color.new(bearCol, 40), size = size.tiny)
+if showSwings and newSL
+    label.new(slBar, sl, "", yloc = yloc.belowbar, style = label.style_triangleup, color = color.new(bullCol, 40), size = size.tiny)
+
+var array<line>  brkLines  = array.new<line>()
+var array<label> brkLabels = array.new<label>()
+bool drawEv = showBreaks and ev != 0 and not na(evLvl) and not na(evFrom) and (math.abs(ev) != 3 or showWeak)
+if drawEv
+    int    a   = math.abs(ev)
+    string txt = a == 1 ? "BOS" : a == 2 ? "CHoCH" : "Weak CHoCH"
+    color  c   = color.new(ev > 0 ? bullCol : bearCol, a == 3 ? 55 : 0)
+    array.push(brkLines, line.new(evFrom, evLvl, bar_index, evLvl, color = c, style = a == 3 ? line.style_dotted : line.style_solid))
+    array.push(brkLabels, label.new(math.round((evFrom + bar_index) / 2), evLvl, txt, style = ev > 0 ? label.style_label_down : label.style_label_up, color = color.new(color.white, 100), textcolor = c, size = size.small))
+    if array.size(brkLines) > maxBreaks
+        line.delete(array.shift(brkLines))
+        label.delete(array.shift(brkLabels))
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Live drawings (rebuilt on the last bar)
+// ─────────────────────────────────────────────────────────────────────────────
+var array<line>  dLines  = array.new<line>()
+var array<label> dLabels = array.new<label>()
+var array<box>   dBoxes  = array.new<box>()
+
+if barstate.islast
+    for l in dLines
+        line.delete(l)
+    for lb in dLabels
+        label.delete(lb)
+    for bx in dBoxes
+        box.delete(bx)
+    array.clear(dLines)
+    array.clear(dLabels)
+    array.clear(dBoxes)
+
+    int xEnd = bar_index + projBars
+    color tc = trend == 1 ? bullCol : bearCol
+    if trend != 0 and not na(prot)
+        // protected level and the current leg
+        array.push(dLines, line.new(protBar, prot, xEnd, prot, color = color.new(tc, 20), width = 1))
+        array.push(dLabels, label.new(protBar, prot, trend == -1 ? "Protected High" : "Protected Low", style = trend == -1 ? label.style_label_down : label.style_label_up, color = color.new(color.white, 100), textcolor = tc, size = size.small))
+        array.push(dLines, line.new(protBar, prot, extBar, ext, color = color.new(neutCol, 40), style = line.style_dotted))
+
+    if sState >= 1 and sState <= 5 and not na(sEntry)
+        bool  live  = sState == 1 or sState == 2
+        int   x1    = sState == 1 or sState == 5 ? bar_index + 3 : fillBar
+        int   x2    = math.max(x1 + projBars, bar_index + 3)
+        int   tp    = sState == 5 ? 92 : live ? 78 : 88
+        color sc    = sDir == -1 ? bearCol : bullCol
+        string side = sDir == -1 ? "Sell" : "Buy"
+        // OTE zone
+        array.push(dBoxes, box.new(sLegBar, zHi, x1, zLo, border_color = color.new(sc, 50), bgcolor = color.new(sc, 88), text = "OTE", text_color = color.new(sc, 30), text_size = size.small, text_halign = text.align_right, text_valign = text.align_bottom))
+        // risk and reward
+        array.push(dBoxes, box.new(x1, math.max(sEntry, sStop), x2, math.min(sEntry, sStop), border_color = color.new(bearCol, 60), bgcolor = color.new(bearCol, tp)))
+        array.push(dBoxes, box.new(x1, math.max(sEntry, sTarget), x2, math.min(sEntry, sTarget), border_color = color.new(bullCol, 60), bgcolor = color.new(bullCol, tp)))
+        array.push(dLines, line.new(x1, sStop, x2, sStop, color = bearCol, style = line.style_dashed))
+        array.push(dLines, line.new(x1, sEntry, x2, sEntry, color = sc, style = line.style_dashed))
+        array.push(dLines, line.new(x1, sTarget, x2, sTarget, color = bullCol, style = line.style_dashed))
+        string lotTxt = na(lots) ? "" : " · " + str.tostring(lots, "#.##") + " lots"
+        array.push(dLabels, label.new(x2, sStop, "Stop " + f_px(sStop), style = label.style_label_left, color = color.new(color.white, 100), textcolor = bearCol, size = size.small))
+        array.push(dLabels, label.new(x2, sEntry, side + " limit " + f_px(sEntry) + lotTxt, style = label.style_label_left, color = color.new(color.white, 100), textcolor = sc, size = size.small))
+        array.push(dLabels, label.new(x2, sTarget, "Target " + f_px(sTarget) + " · " + str.tostring(rr, "#.#") + "R", style = label.style_label_left, color = color.new(color.white, 100), textcolor = bullCol, size = size.small))
+        // confluence drawings
+        if hasFvg
+            array.push(dBoxes, box.new(fBar, fTop, x1, fBot, border_color = color.new(neutCol, 50), border_style = line.style_dotted, bgcolor = color.new(neutCol, 88), text = "FVG", text_color = neutCol, text_size = size.small, text_halign = text.align_right))
+        if hasOb
+            array.push(dBoxes, box.new(oBar, oTop, x1, oBot, border_color = color.new(sc, 70), bgcolor = color.new(sc, 92), text = "OB", text_color = color.new(sc, 40), text_size = size.small, text_halign = text.align_left))
+        if hasLiq
+            array.push(dLines, line.new(lB, lP, x1, lP, color = color.new(sc, 30), style = line.style_dotted))
+            array.push(dLabels, label.new(lB, lP, "$$", style = sDir == -1 ? label.style_label_down : label.style_label_up, color = color.new(color.white, 100), textcolor = sc, size = size.small))
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Tables
+// ─────────────────────────────────────────────────────────────────────────────
+string tSize = txtSizeIn == "Tiny" ? size.tiny : txtSizeIn == "Normal" ? size.normal : size.small
+color  bg    = #131722
+color  hd    = #787B86
+color  fg    = #D1D4DC
+
+f_trendTxt(int t) =>
+    t == 1 ? "▲ Up" : t == -1 ? "▼ Down" : "–"
+
+f_trendCol(int t) =>
+    t == 1 ? bullCol : t == -1 ? bearCol : neutCol
+
+// 0 at the leg extreme, 1 at the protected level
+f_retr(int t, float p, float e) =>
+    t != 0 and not na(p) and not na(e) and p != e ? (close - e) / (p - e) : na
+
+f_pbTxt(float r) =>
+    na(r) ? "–" : r < 0 ? "New extreme" : r < 0.5 ? "Waiting $$" : r < oteLo ? "Approaching OTE" : r <= oteHi ? "In OTE" : r <= 1 ? "Deep" : "Broken"
+
+f_pbCol(float r) =>
+    na(r) ? neutCol : r < oteLo ? warnCol : r <= oteHi ? bullCol : bearCol
+
+f_zoneTxt(float p, float e) =>
+    if na(p) or na(e) or p == e
+        "–"
+    else
+        float lo  = math.min(p, e)
+        float hi  = math.max(p, e)
+        float pct = (close - lo) / (hi - lo)
+        pct > 1 or pct < 0 ? "Outside" : pct >= 0.5 ? "Premium " + str.tostring(math.round(pct * 100)) + "%" : "Discount " + str.tostring(math.round(pct * 100)) + "%"
+
+f_zoneCol(float p, float e) =>
+    float lo  = math.min(p, e)
+    float hi  = math.max(p, e)
+    float pct = na(p) or na(e) or p == e ? na : (close - lo) / (hi - lo)
+    na(pct) or pct > 1 or pct < 0 ? neutCol : pct >= 0.5 ? bearCol : bullCol
+
+var table tT = table.new(f_pos(trendPos), 5, 5, bgcolor = bg, frame_color = #2A2E39, frame_width = 1, border_color = #2A2E39, border_width = 1)
+var table tS = table.new(f_pos(setupPos), 2, 12, bgcolor = bg, frame_color = #2A2E39, frame_width = 1, border_color = #2A2E39, border_width = 1)
+
+if barstate.islast and showTrend
+    float rC = f_retr(trend, prot, ext)
+    float rH = htfValid ? f_retr(hTrend, hProt, hExt) : na
+    // header
+    table.cell(tT, 0, 0, "TF", text_color = hd, text_size = tSize)
+    table.cell(tT, 1, 0, "Trend", text_color = hd, text_size = tSize)
+    table.cell(tT, 2, 0, "Protected", text_color = hd, text_size = tSize)
+    table.cell(tT, 3, 0, "Pullback", text_color = hd, text_size = tSize)
+    table.cell(tT, 4, 0, "Zone", text_color = hd, text_size = tSize)
+    // this timeframe
+    table.cell(tT, 0, 1, f_tfName(timeframe.period), text_color = fg, text_size = tSize)
+    table.cell(tT, 1, 1, f_trendTxt(trend), text_color = f_trendCol(trend), text_size = tSize)
+    table.cell(tT, 2, 1, f_px(prot), text_color = fg, text_size = tSize)
+    table.cell(tT, 3, 1, f_pbTxt(rC), text_color = f_pbCol(rC), text_size = tSize)
+    table.cell(tT, 4, 1, f_zoneTxt(prot, ext), text_color = f_zoneCol(prot, ext), text_size = tSize)
+    // higher timeframe
+    table.cell(tT, 0, 2, f_tfName(htf), text_color = fg, text_size = tSize)
+    table.cell(tT, 1, 2, htfValid ? f_trendTxt(hTrend) : "pick a higher TF", text_color = f_trendCol(htfValid ? hTrend : 0), text_size = tSize)
+    table.cell(tT, 2, 2, htfValid ? f_px(hProt) : "–", text_color = fg, text_size = tSize)
+    table.cell(tT, 3, 2, f_pbTxt(rH), text_color = f_pbCol(rH), text_size = tSize)
+    table.cell(tT, 4, 2, htfValid ? f_zoneTxt(hProt, hExt) : "–", text_color = htfValid ? f_zoneCol(hProt, hExt) : neutCol, text_size = tSize)
+    // bias
+    string dirWord  = trend == 1 ? "Bullish" : "Bearish"
+    string zoneWord = trend == 1 ? "discount" : "premium"
+    string bias = trend == 0 ? "No structure yet – wait for a break" :
+                  htfValid and hTrend != 0 and hTrend != trend ? "Mixed – timeframes disagree, stand aside" :
+                  na(rC) or rC < 0.5 ? dirWord + " – wait for pullback to " + zoneWord :
+                  rC < oteLo ? dirWord + " – pullback under way, OTE next" :
+                  rC <= oteHi ? dirWord + " – price is in the OTE zone" :
+                  rC <= 1 ? dirWord + " – deep pullback, protected level close" : dirWord + " – structure under test"
+    color biasCol = trend == 0 or (htfValid and hTrend != 0 and hTrend != trend) ? neutCol : rC >= oteLo and rC <= oteHi ? f_trendCol(trend) : warnCol
+    table.cell(tT, 0, 3, "Bias", text_color = fg, text_size = tSize)
+    table.cell(tT, 1, 3, bias, text_color = biasCol, text_size = tSize)
+    table.merge_cells(tT, 1, 3, 4, 3)
+    // target: the higher-TF leg extreme when both agree, otherwise this TF's
+    float tgt   = htfValid and hTrend == trend and trend != 0 ? hExt : ext
+    string tTxt = trend == 0 or na(tgt) ? "–" : (trend == 1 ? "▲ " : "▼ ") + f_px(tgt) + " · " + str.tostring(math.abs(tgt - close) / close * 100, "#.##") + "% away"
+    table.cell(tT, 0, 4, "Target", text_color = fg, text_size = tSize)
+    table.cell(tT, 1, 4, tTxt, text_color = f_trendCol(trend), text_size = tSize)
+    table.merge_cells(tT, 1, 4, 4, 4)
+
+if barstate.islast and showSetup
+    color  sc   = sDir == -1 ? bearCol : sDir == 1 ? bullCol : neutCol
+    string ext2 = sDir == -1 ? "low" : "high"
+    string setupTxt  = sState == 0 ? "No setup" : (sDir == -1 ? "Sell" : "Buy") + " · OTE limit"
+    string statusTxt = sState == 0 ? "⚪ Waiting for a break of structure" :
+                       sState == 1 ? "🟡 Limit set · moves with each new " + ext2 :
+                       sState == 2 ? "🟢 Filled " + str.tostring(bar_index - fillBar) + " bars ago · in trade" :
+                       sState == 3 ? "✅ Target hit" :
+                       sState == 4 ? "🔴 Stopped out" : "⚪ Watch only · " + sNote
+    color statusCol = sState == 1 ? warnCol : sState == 2 or sState == 3 ? bullCol : sState == 4 ? bearCol : neutCol
+    bool has = sState > 0 and not na(sEntry)
+    array<string> keys = array.from("Setup", "Status", "Leg", "Entry", "Stop", "Target", "R:R", "Confluence", "Grade", "Size", "Risk", "Reward")
+    string riskTxt = na(realRisk) ? "n/a (set units per lot)" : str.tostring(realRisk, "#,##0.00") + " " + acctCcy + " (" + str.tostring(realRisk / balance * 100, "#.##") + "%)"
+    array<string> vals = array.from(setupTxt, statusTxt,
+         has ? f_px(sLegA) + " → " + f_px(sLegB) : "–",
+         has ? f_px(sEntry) : "–",
+         has ? f_px(sStop) : "–",
+         has ? f_px(sTarget) : "–",
+         has ? str.tostring(rr, "#.#") + "R" : "–",
+         has ? confTxt : "–",
+         has ? grade + " · " + str.tostring(nConf) + (nConf == 1 ? " confluence" : " confluences") : "–",
+         has and not na(lots) ? str.tostring(lots, "#.##") + " lots · stop " + stopTxt : has ? "stop " + stopTxt : "–",
+         has ? riskTxt : "–",
+         has and not na(reward) ? str.tostring(reward, "#,##0.00") + " " + acctCcy : "–")
+    array<color> cols = array.from(sc, statusCol, fg, fg, fg, fg, fg, sc, sc, fg, bearCol, bullCol)
+    for i = 0 to 11
+        table.cell(tS, 0, i, array.get(keys, i), text_color = fg, text_size = tSize, text_halign = text.align_left)
+        table.cell(tS, 1, i, array.get(vals, i), text_color = array.get(cols, i), text_size = tSize, text_halign = text.align_left)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Alerts
+// ─────────────────────────────────────────────────────────────────────────────
+alertcondition(ev == 1 or ev == 2, "Bullish BOS / CHoCH", "{{ticker}} {{interval}}: bullish break of structure")
+alertcondition(ev == -1 or ev == -2, "Bearish BOS / CHoCH", "{{ticker}} {{interval}}: bearish break of structure")
+alertcondition(touchZone, "Price reached the OTE zone", "{{ticker}} {{interval}}: price reached the OTE zone")
+alertcondition(justFilled, "OTE limit filled", "{{ticker}} {{interval}}: OTE limit filled")
+alertcondition(justWon or justLost, "Setup closed (target or stop)", "{{ticker}} {{interval}}: OTE setup closed")
+
+string tfn = f_tfName(timeframe.period)
+if majorEv
+    alert(syminfo.ticker + " " + tfn + ": " + (ev > 0 ? "bullish " : "bearish ") + (math.abs(ev) == 1 ? "BOS" : "CHoCH") + " at " + f_px(evLvl), alert.freq_once_per_bar_close)
+if touchZone
+    alert(syminfo.ticker + " " + tfn + ": price reached the " + (sDir == -1 ? "sell" : "buy") + " OTE zone " + f_px(zLoPrev) + "–" + f_px(zHiPrev), alert.freq_once_per_bar)
+if justFilled
+    alert(syminfo.ticker + " " + tfn + ": " + (sDir == -1 ? "sell" : "buy") + " limit filled at " + f_px(sEntry) + ", stop " + f_px(sStop) + ", target " + f_px(sTarget), alert.freq_once_per_bar)
+if justWon
+    alert(syminfo.ticker + " " + tfn + ": OTE setup hit its target " + f_px(sTarget), alert.freq_once_per_bar)
+if justLost
+    alert(syminfo.ticker + " " + tfn + ": OTE setup stopped out at " + f_px(sStop), alert.freq_once_per_bar)
+if justFlip
+    alert(syminfo.ticker + " " + tfn + ": structure flipped while in a trade", alert.freq_once_per_bar)
