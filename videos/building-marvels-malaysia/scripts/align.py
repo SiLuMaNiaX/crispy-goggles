@@ -32,4 +32,8 @@ for c in S:
     worst=max(abs((sp(y)-sp(x))/(len(s)*rate)-1) for (b,s),x,y in zip(sents,st,en))
     out[c['id']]={'dur':dur,'sents':segs}; tot+=dur
     print(c['id'],round(dur,1),'worst ratio dev',round(worst,2),'beats at',[next(g['start'] for g in segs if g['beat']==i) for i in range(len(c['beats']))])
+# Two short lines in the closing chapter are read in one breath; times checked by speech recognition.
+for s in out['close']['sents']:
+    for k,v in {'Rock that dissolves':(19.28,20.45),'A sea in the way':(20.5,21.62),'A mountain with no road':(21.89,23.28),'And in each case':(24.09,29.35)}.items():
+        if s['text'].startswith(k): s['start'],s['end']=v
 json.dump(out,open('src/timing.json','w'),indent=1); print(tot/60)

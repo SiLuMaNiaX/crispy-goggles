@@ -1,0 +1,8 @@
+// Renders one frame per shot (or listed frames) for review. usage: stills.mjs <outdir> [seconds,...]
+import {bundle} from '@remotion/bundler';import {renderStill,selectComposition,openBrowser} from '@remotion/renderer';import fs from 'fs';import path from 'path';
+const out=process.argv[2];fs.mkdirSync(out,{recursive:true});const P=JSON.parse(fs.readFileSync('out/plan.json'));let q=[];
+if(process.argv[3])q=process.argv[3].split(',').map(x=>[+x,'x']);else for(const it of P.plan){if(it.type!=='beat'){q.push([(it.start+it.end)/2,it.type]);continue}const sh=P.shots[it.id][it.beat];const at=sh.map((s,i)=>i?Math.max(0,it.cues[s.s]+(s.o||0)-.35):0);sh.forEach((s,i)=>{const b=i+1<sh.length?at[i+1]:it.end-it.start;q.push([it.start+at[i]+(b-at[i])*.8,it.id+it.beat+i])})}
+const [n,m]=(process.argv[4]||'0/1').split('/').map(Number);q=q.filter((_,i)=>i%m===n);q=q.filter(([t,l])=>!fs.existsSync(`${out}/${String(Math.round(t*10)).padStart(5,'0')}_${l}.jpeg`)).slice(0,30);const total=q.length;
+const ex='/opt/pw-browsers/chromium';const serveUrl=fs.existsSync('out/bundle')?path.resolve('out/bundle'):await bundle({entryPoint:path.resolve('src/index.tsx'),outDir:path.resolve('out/bundle')});
+const b=await openBrowser('chrome',{browserExecutable:ex});const c=await selectComposition({serveUrl,id:'film',puppeteerInstance:b,browserExecutable:ex});
+await Promise.all([0,1,2,3].map(async()=>{while(q.length){const [t,l]=q.shift();await renderStill({serveUrl,composition:c,frame:Math.min(26999,Math.round(t*30)),output:`${out}/${String(Math.round(t*10)).padStart(5,'0')}_${l}.jpeg`,imageFormat:'jpeg',scale:1/3,puppeteerInstance:b,browserExecutable:ex})}}));await b.close({silent:true});console.log(total,'stills');

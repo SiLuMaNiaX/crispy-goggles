@@ -1099,24 +1099,24 @@
     "beat": 1,
     "text": "Rock that dissolves.",
     "start": 19.28,
-    "end": 21.62
+    "end": 20.45
    },
    {
     "beat": 1,
     "text": "A sea in the way.",
+    "start": 20.5,
+    "end": 21.62
+   },
+   {
+    "beat": 1,
+    "text": "A mountain with no road.",
     "start": 21.89,
     "end": 23.28
    },
    {
     "beat": 1,
-    "text": "A mountain with no road.",
-    "start": 24.09,
-    "end": 25.02
-   },
-   {
-    "beat": 1,
     "text": "And in each case, the answer that lasted was not to fight harder, but to understand better.",
-    "start": 25.22,
+    "start": 24.09,
     "end": 29.35
    },
    {
