@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI kit</title>
+<!-- Applies a saved theme before first paint -->
+<script>try{const t=localStorage.getItem("ui-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch{}</script>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+</head>
+<body class="ui">
+<header class="ui-topbar"><div class="ui-container">
+  <a class="ui-brand" href="#top">UI kit</a>
+  <nav class="ui-nav" aria-label="Sections">
+    <a href="#actions">Actions</a><a href="#data">Data</a><a href="#forms">Forms</a><a href="#feedback">Feedback</a>
+  </nav>
+  <button class="ui-btn ui-btn--outline ui-btn--sm" data-ui-theme-toggle>Switch theme</button>
+</div></header>
+
+<main id="top" class="ui-container ui-stack" style="--ui-gap:var(--space-12);padding-block:var(--space-12)">
+  <section class="ui-stack" style="--ui-gap:var(--space-3)" data-motion="fade-up">
+    <h1>Orders overview</h1>
+    <p class="ui-muted" style="max-width:60ch">Every component in the kit, shown on a sample shop dashboard. Copy the markup you need.</p>
+  </section>
+
+  <section class="ui-grid" data-motion="stagger" aria-label="Key figures">
+    <div class="ui-card ui-stat"><div class="ui-stat__label">Revenue</div><div class="ui-stat__value" data-motion="count">$48,210.50</div><div class="ui-stat__note">Last 30 days</div></div>
+    <div class="ui-card ui-stat"><div class="ui-stat__label">Orders</div><div class="ui-stat__value" data-motion="count">1,284</div><div class="ui-stat__note">Last 30 days</div></div>
+    <div class="ui-card ui-stat"><div class="ui-stat__label">Returned</div><div class="ui-stat__value" data-motion="count">2.4%</div><div class="ui-stat__note">31 orders</div></div>
+  </section>
+
+  <section id="actions" class="ui-stack">
+    <h2>Actions</h2>
+    <div class="ui-row">
+      <button class="ui-btn">Primary</button>
+      <button class="ui-btn ui-btn--secondary">Secondary</button>
+      <button class="ui-btn ui-btn--outline">Outline</button>
+      <button class="ui-btn ui-btn--ghost">Ghost</button>
+      <button class="ui-btn ui-btn--destructive">Delete</button>
+      <button class="ui-btn" disabled>Disabled</button>
+    </div>
+    <div class="ui-row">
+      <button class="ui-btn ui-btn--sm">Small</button>
+      <button class="ui-btn">Default</button>
+      <button class="ui-btn ui-btn--lg">Large</button>
+      <button class="ui-btn ui-btn--outline ui-btn--icon" aria-label="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div class="ui-row">
+      <span class="ui-badge">Default</span><span class="ui-badge ui-badge--secondary">Secondary</span><span class="ui-badge ui-badge--outline">Outline</span>
+      <span class="ui-badge ui-badge--success">Success</span><span class="ui-badge ui-badge--warning">Warning</span><span class="ui-badge ui-badge--info">Info</span><span class="ui-badge ui-badge--destructive">Error</span>
+    </div>
+  </section>
+
+  <section id="data" class="ui-stack">
+    <h2>Data</h2>
+    <div class="ui-tabs">
+      <div class="ui-tabs__list" role="tablist" aria-label="Order views">
+        <button class="ui-tab" role="tab" id="tab-recent" aria-controls="panel-recent" aria-selected="true">Recent</button>
+        <button class="ui-tab" role="tab" id="tab-category" aria-controls="panel-category" aria-selected="false" tabindex="-1">By category</button>
+      </div>
+      <div class="ui-tabs__panel" role="tabpanel" id="panel-recent" aria-labelledby="tab-recent">
+        <div class="ui-card">
+          <div class="ui-card__header"><h3 class="ui-card__title">Recent orders</h3><p class="ui-card__desc">Newest first</p></div>
+          <div><div class="ui-table-wrap" tabindex="0" role="region" aria-label="Recent orders table"><table class="ui-table">
+            <thead><tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Status</th><th scope="col" class="ui-num">Total</th></tr></thead>
+            <tbody data-motion="stagger">
+              <tr><td>1042</td><td>Northside Studio</td><td><span class="ui-badge ui-badge--success">Delivered</span></td><td class="ui-num">$320.00</td></tr>
+              <tr><td>1041</td><td>Harbor Books</td><td><span class="ui-badge ui-badge--info">Shipped</span></td><td class="ui-num">$84.50</td></tr>
+              <tr><td>1040</td><td>Fern &amp; Clay</td><td><span class="ui-badge ui-badge--warning">Awaiting payment</span></td><td class="ui-num">$1,150.00</td></tr>
+              <tr><td>1039</td><td>Oak Lane Cafe</td><td><span class="ui-badge ui-badge--destructive">Returned</span></td><td class="ui-num">$46.25</td></tr>
+            </tbody></table></div></div>
+        </div>
+      </div>
+      <div class="ui-tabs__panel" role="tabpanel" id="panel-category" aria-labelledby="tab-category" hidden>
+        <div class="ui-card">
+          <div class="ui-card__header"><h3 class="ui-card__title">Share of orders</h3></div>
+          <div class="ui-stack" style="--ui-gap:var(--space-4)" data-motion="bars">
+            <div class="ui-field"><div class="ui-row ui-row--between"><span>Home</span><span class="ui-num">62%</span></div><div class="ui-bar"><span style="width:62%"></span></div></div>
+            <div class="ui-field"><div class="ui-row ui-row--between"><span>Garden</span><span class="ui-num">27%</span></div><div class="ui-bar"><span style="width:27%"></span></div></div>
+            <div class="ui-field"><div class="ui-row ui-row--between"><span>Gifts</span><span class="ui-num">11%</span></div><div class="ui-bar"><span style="width:11%"></span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="forms" class="ui-stack">
+    <h2>Forms</h2>
+    <form class="ui-card" id="demo-form" novalidate>
+      <div class="ui-card__header"><h3 class="ui-card__title">New customer</h3><p class="ui-card__desc">Save with an empty email to see the error state.</p></div>
+      <div class="ui-form">
+        <div class="ui-grid">
+          <div class="ui-field"><label class="ui-label" for="name">Name</label><input class="ui-input" id="name" autocomplete="off" placeholder="Harbor Books"></div>
+          <div class="ui-field"><label class="ui-label" for="email">Email</label><input class="ui-input" id="email" type="email" autocomplete="off" required aria-describedby="email-error"><p class="ui-error" id="email-error" hidden>Enter an email address, like name@example.com.</p></div>
+          <div class="ui-field"><label class="ui-label" for="type">Type</label><div class="ui-select"><select class="ui-input" id="type"><option>Retail</option><option>Wholesale</option></select></div></div>
+        </div>
+        <div class="ui-field"><label class="ui-label" for="notes">Notes</label><textarea class="ui-input" id="notes" aria-describedby="notes-hint"></textarea><p class="ui-hint" id="notes-hint">Only your team sees this.</p></div>
+        <div class="ui-row" style="--ui-gap:var(--space-6)">
+          <label class="ui-check"><input class="ui-checkbox" type="checkbox" checked> Send receipts</label>
+          <label class="ui-check"><input class="ui-switch" type="checkbox" role="switch" checked> Active</label>
+          <label class="ui-check"><input class="ui-switch" type="checkbox" role="switch"> Tax exempt</label>
+        </div>
+      </div>
+      <div class="ui-card__footer"><button class="ui-btn">Save customer</button><button class="ui-btn ui-btn--ghost" type="reset">Clear</button></div>
+    </form>
+  </section>
+
+  <section id="feedback" class="ui-stack">
+    <h2>Feedback</h2>
+    <div class="ui-alert"><div class="ui-alert__title">Stock count is due Friday</div><div class="ui-alert__desc">Orders keep working while you count.</div></div>
+    <div class="ui-alert ui-alert--destructive"><div class="ui-alert__title">Payment failed for order 1040</div><div class="ui-alert__desc">Ask the customer for another card, then retry.</div></div>
+    <div><button class="ui-btn ui-btn--outline" data-ui-open="cancel-dialog">Cancel an order</button></div>
+  </section>
+</main>
+
+<dialog class="ui-dialog" id="cancel-dialog" aria-labelledby="cancel-title">
+  <form method="dialog">
+    <h2 class="ui-dialog__title" id="cancel-title">Cancel order 1041?</h2>
+    <p class="ui-muted" style="margin-top:var(--space-2)">The customer gets a full refund of $84.50.</p>
+    <div class="ui-dialog__footer"><button class="ui-btn ui-btn--outline" value="keep">Keep order</button><button class="ui-btn ui-btn--destructive" value="cancel">Cancel order</button></div>
+  </form>
+</dialog>
+
+<script src="kit.js"></script>
+<script src="vendor/anime.umd.min.js"></script>
+<script src="motion.js"></script>
+<script>
+  const form = document.getElementById("demo-form");
+  const email = document.getElementById("email");
+  const error = document.getElementById("email-error");
+  const setInvalid = (bad) => { email.setAttribute("aria-invalid", String(bad)); error.hidden = !bad; };
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const bad = !email.validity.valid;
+    setInvalid(bad);
+    if (bad) { email.focus(); UIMotion.shake(email); }
+  });
+  form.addEventListener("reset", () => setInvalid(false));
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+/* Design tokens. Change this file to re-skin everything; components.css has no raw colors.
+   Neutral palette: shadcn/ui "zinc". Status colors (success/warning/info) are additions.
+   light-dark(light, dark) follows the OS, or <html data-theme="light|dark"> when set. */
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and text */
+  --background: light-dark(oklch(1 0 0), oklch(0.141 0.005 285.823));
+  --foreground: light-dark(oklch(0.141 0.005 285.823), oklch(0.985 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.21 0.006 285.885));
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --muted: light-dark(oklch(0.967 0.001 286.375), oklch(0.274 0.006 286.033));
+  --muted-foreground: light-dark(oklch(0.52 0.016 285.938), oklch(0.705 0.015 286.067));
+
+  /* Actions. Set --primary and --primary-foreground to your brand color. */
+  --primary: light-dark(oklch(0.21 0.006 285.885), oklch(0.92 0.004 286.32));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.21 0.006 285.885));
+  --secondary: var(--muted);
+  --secondary-foreground: light-dark(oklch(0.21 0.006 285.885), oklch(0.985 0 0));
+  --accent: var(--muted);
+  --accent-foreground: var(--secondary-foreground);
+
+  /* Status: used as text on a tint of itself */
+  --destructive: light-dark(oklch(0.505 0.213 27.518), oklch(0.75 0.16 22.216));
+  --destructive-solid: oklch(0.55 0.22 27.325);
+  --destructive-foreground: oklch(1 0 0);
+  --success: light-dark(oklch(0.45 0.11 155), oklch(0.8 0.15 155));
+  --warning: light-dark(oklch(0.47 0.1 65), oklch(0.83 0.14 80));
+  --info: light-dark(oklch(0.46 0.15 255), oklch(0.78 0.11 250));
+
+  /* Lines and focus */
+  --border: light-dark(oklch(0.92 0.004 286.32), oklch(1 0 0 / 10%));
+  --input: light-dark(oklch(0.92 0.004 286.32), oklch(1 0 0 / 15%));
+  --ring: light-dark(oklch(0.705 0.015 286.067), oklch(0.552 0.016 285.938));
+  --overlay: oklch(0 0 0 / 50%);
+
+  /* Type */
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-2xl: 1.5rem;
+  --text-4xl: 2.25rem;
+
+  /* Spacing: 4px steps */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Shape */
+  --radius: 0.625rem;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
